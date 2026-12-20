@@ -6,6 +6,21 @@
 (() => {
   'use strict';
 
+  const translate = (key, fallback) => {
+    if (window.Joomla && window.Joomla.Text && typeof window.Joomla.Text._ === 'function') {
+      const value = window.Joomla.Text._(key);
+      if (value && value !== key) {
+        return value;
+      }
+    }
+    return fallback;
+  };
+
+  const formatPlaceholders = (template, values) => template.replace(/%(\d+)\$d/g, (match, index) => {
+    const value = values[Number(index) - 1];
+    return typeof value === 'undefined' ? match : String(value);
+  });
+
   const initLaunchAudit = () => {
     const options = (window.Joomla && window.Joomla.getOptions('mod_launch_audit')) || {};
     const ajaxUrl = options.ajaxUrl || '';
@@ -31,15 +46,14 @@
             return;
           }
 
-          const confirmMsg = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_JS_CONFIRM_FIX'))
-            || 'Are you sure you want to apply this automatic fix?';
+          const confirmMsg = translate('MOD_LAUNCH_AUDIT_JS_CONFIRM_FIX', 'Are you sure you want to apply this automatic fix?');
 
           if (!window.confirm(confirmMsg)) {
             return;
           }
 
           const originalContent = btn.innerHTML;
-          const fixingText = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_JS_FIXING')) || 'Applying fix...';
+          const fixingText = translate('MOD_LAUNCH_AUDIT_JS_FIXING', 'Applying fix...');
 
           btn.disabled = true;
           btn.classList.add('is-fixing');
@@ -52,6 +66,7 @@
 
             const response = await fetch(ajaxUrl, {
               method: 'POST',
+              credentials: 'same-origin',
               headers: {
                 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                 'X-CSRF-Token': csrfToken,
@@ -68,9 +83,9 @@
               json = null;
             }
 
-            if (!response.ok || (json && json.success === false)) {
+            if (!response.ok || !json || typeof json !== 'object' || json.success === false) {
               let errMsg = '';
-              if (json) {
+              if (json && typeof json === 'object') {
                 if (json.message) {
                   errMsg = json.message;
                 } else if (json.data && json.data.message) {
@@ -83,26 +98,34 @@
               }
 
               if (!errMsg) {
-                errMsg = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_JS_FIX_ERROR'))
-                  || 'Failed to apply quick fix. Please review server permissions.';
+                errMsg = translate('MOD_LAUNCH_AUDIT_JS_FIX_ERROR', 'Failed to apply quick fix. Please review server permissions.');
               }
 
               throw new Error(errMsg);
             }
 
-            const resultData = (json && json.data) ? json.data : json;
+            const resultData = (json.data && typeof json.data === 'object') ? json.data : json;
+            const envelopeSuccess = json.success === true;
+            const helperSuccess = resultData.success === undefined ? envelopeSuccess : resultData.success === true;
+
+            if (!envelopeSuccess || !helperSuccess || (resultData.fixKey && resultData.fixKey !== fixKey)) {
+              throw new Error(translate('MOD_LAUNCH_AUDIT_JS_FIX_ERROR', 'Failed to apply quick fix. Please review server permissions.'));
+            }
 
             const successMsg = (resultData && resultData.message)
-              || (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_JS_FIX_SUCCESS'))
-              || 'Check fixed successfully.';
+              || translate('MOD_LAUNCH_AUDIT_JS_FIX_SUCCESS', 'Check fixed successfully.');
 
             if (window.Joomla && typeof window.Joomla.renderMessages === 'function') {
               window.Joomla.renderMessages({ message: [successMsg] });
             }
 
-            // Update all corresponding check elements across tabs
-            const matchingItems = moduleContainer.querySelectorAll(`[data-check-id="${checkId}"]`);
+            // Update all corresponding check cards across tabs
+            const matchingItems = moduleContainer.querySelectorAll('.audit-item[data-check-id]');
             matchingItems.forEach((item) => {
+              if (item.getAttribute('data-check-id') !== checkId) {
+                return;
+              }
+
               item.setAttribute('data-status', 'pass');
               item.classList.remove('status-warning', 'status-fail', 'border-start-warning', 'border-start-danger');
               item.classList.add('status-pass', 'border-start-success');
@@ -110,7 +133,7 @@
               const badge = item.querySelector('.audit-badge');
               if (badge) {
                 badge.className = 'badge bg-success text-white p-0 d-inline-flex align-items-center justify-content-center audit-badge';
-                const passText = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_STATUS_PASS')) || 'Passed';
+                const passText = translate('MOD_LAUNCH_AUDIT_STATUS_PASS', 'Passed');
                 badge.title = passText;
                 badge.innerHTML = `<span class="icon-check" aria-hidden="true"></span><span class="visually-hidden">${passText}</span>`;
               }
@@ -119,11 +142,11 @@
               const currentValEl = item.querySelector('.current-value');
               if (currentValEl) {
                 if (fixKey === 'debug' || fixKey === 'disable_compat6') {
-                  currentValEl.textContent = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_STATUS_DISABLED')) || 'Disabled';
+                  currentValEl.textContent = translate('MOD_LAUNCH_AUDIT_STATUS_DISABLED', 'Disabled');
                 } else if (fixKey === 'error_reporting') {
-                  currentValEl.textContent = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_ERROR_REPORTING_DEFAULT')) || 'Default';
+                  currentValEl.textContent = translate('MOD_LAUNCH_AUDIT_ERROR_REPORTING_DEFAULT', 'Default');
                 } else if (fixKey === 'robots') {
-                  currentValEl.textContent = (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_ROBOTS_DEFAULT_INDEX')) || 'Index, Follow';
+                  currentValEl.textContent = translate('MOD_LAUNCH_AUDIT_ROBOTS_DEFAULT_INDEX', 'Index, Follow');
                 }
               }
 
@@ -139,8 +162,7 @@
 
           } catch (error) {
             const errorMsg = error.message
-              || (window.Joomla && window.Joomla.Text._('MOD_LAUNCH_AUDIT_JS_NETWORK_ERROR'))
-              || 'Network error occurred while applying fix.';
+              || translate('MOD_LAUNCH_AUDIT_JS_NETWORK_ERROR', 'Network error occurred while applying fix.');
 
             if (window.Joomla && typeof window.Joomla.renderMessages === 'function') {
               window.Joomla.renderMessages({ error: [errorMsg] });
@@ -159,9 +181,11 @@
    * Recalculates statistics, score ring, and badges in the module container.
    */
   const updateModuleStats = (moduleContainer) => {
-    // Only count items in the main pane to prevent double counting
-    const mainPane = moduleContainer.querySelector('.tab-pane.active') || moduleContainer;
-    const allItems = mainPane.querySelectorAll('.audit-item');
+    // Always use the "All Checks" pane so tab selection does not affect the score.
+    const allPane = moduleContainer.querySelector('[data-audit-pane="all"]');
+    const allItems = allPane
+      ? allPane.querySelectorAll('.audit-item')
+      : moduleContainer.querySelectorAll('.audit-item');
 
     let passCount = 0;
     let warningCount = 0;
@@ -178,7 +202,10 @@
       }
     });
 
-    const totalCount = allItems.length || 10;
+    const configuredTotal = Number.parseInt(moduleContainer.getAttribute('data-total-count') || '', 10);
+    const totalCount = Number.isFinite(configuredTotal) && configuredTotal > 0
+      ? configuredTotal
+      : (allItems.length || 10);
     const newScore = Math.round(((passCount * 10) + (warningCount * 5)) / (totalCount * 10) * 100);
 
     // Update counters
@@ -196,16 +223,19 @@
       scoreNumEl.textContent = String(newScore);
     }
 
-    // Determine color
+    // Determine color and label
     let progressColor = 'var(--bs-danger)';
     let badgeClass = 'bg-danger';
+    let badgeLabel = translate('MOD_LAUNCH_AUDIT_SCORE_CRITICAL', 'Critical Issues Found');
 
     if (newScore >= 90) {
       progressColor = 'var(--bs-success)';
       badgeClass = 'bg-success';
+      badgeLabel = translate('MOD_LAUNCH_AUDIT_SCORE_EXCELLENT', 'Ready for Launch');
     } else if (newScore >= 70) {
       progressColor = 'var(--bs-warning)';
       badgeClass = 'bg-warning text-dark';
+      badgeLabel = translate('MOD_LAUNCH_AUDIT_SCORE_WARNING', 'Action Recommended');
     }
 
     // Update Dial Ring
@@ -225,6 +255,17 @@
     const scoreBadge = moduleContainer.querySelector('.score-badge');
     if (scoreBadge) {
       scoreBadge.className = `badge ${badgeClass} fs-6 score-badge`;
+      scoreBadge.textContent = badgeLabel;
+    }
+
+    // Update summary subtitle
+    const subtitleEl = moduleContainer.querySelector('.mod-launch-audit-subtitle');
+    if (subtitleEl) {
+      const template = translate(
+        'MOD_LAUNCH_AUDIT_SUBTITLE_COUNTS',
+        'Total %1$d checks evaluated: %2$d passed, %3$d warnings, %4$d failed.'
+      );
+      subtitleEl.textContent = formatPlaceholders(template, [totalCount, passCount, warningCount, failCount]);
     }
   };
 

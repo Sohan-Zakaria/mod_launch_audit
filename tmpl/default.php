@@ -47,6 +47,10 @@ Text::script('MOD_LAUNCH_AUDIT_STATUS_FAIL');
 Text::script('MOD_LAUNCH_AUDIT_STATUS_DISABLED');
 Text::script('MOD_LAUNCH_AUDIT_ERROR_REPORTING_DEFAULT');
 Text::script('MOD_LAUNCH_AUDIT_ROBOTS_DEFAULT_INDEX');
+Text::script('MOD_LAUNCH_AUDIT_SUBTITLE_COUNTS');
+Text::script('MOD_LAUNCH_AUDIT_SCORE_EXCELLENT');
+Text::script('MOD_LAUNCH_AUDIT_SCORE_WARNING');
+Text::script('MOD_LAUNCH_AUDIT_SCORE_CRITICAL');
 
 $showScore          = (bool) $params->get('show_score', 1);
 $showCategoryFilter = (bool) $params->get('show_category_filter', 1);
@@ -159,7 +163,7 @@ $renderCheckItem = static function (array $check): string {
     return (string) ob_get_clean();
 };
 ?>
-<div id="mod-launch-audit-<?php echo $moduleId; ?>" class="mod-launch-audit card shadow-sm" data-module-id="<?php echo $moduleId; ?>">
+<div id="mod-launch-audit-<?php echo $moduleId; ?>" class="mod-launch-audit card shadow-sm" data-module-id="<?php echo $moduleId; ?>" data-total-count="<?php echo $totalCount; ?>">
     <div class="card-body p-3 p-md-4">
         <?php if ($showScore) : ?>
             <div class="mod-launch-audit-header mb-4">
@@ -185,7 +189,7 @@ $renderCheckItem = static function (array $check): string {
                                 <?php echo htmlspecialchars($scoreText, ENT_QUOTES, 'UTF-8'); ?>
                             </span>
                         </h4>
-                        <p class="text-muted small mb-2">
+                        <p class="text-muted small mb-2 mod-launch-audit-subtitle">
                             <?php echo Text::sprintf('MOD_LAUNCH_AUDIT_SUBTITLE_COUNTS', $totalCount, $passCount, $warningCount, $failCount); ?>
                         </p>
                         <div class="d-flex flex-wrap gap-2 mod-launch-audit-counts">
@@ -232,7 +236,7 @@ $renderCheckItem = static function (array $check): string {
 
         <div class="tab-content" id="audit-content-<?php echo $moduleId; ?>">
             <div class="tab-pane fade show active" id="pane-all-<?php echo $moduleId; ?>" role="tabpanel"
-                 aria-labelledby="tab-all-<?php echo $moduleId; ?>">
+                 aria-labelledby="tab-all-<?php echo $moduleId; ?>" data-audit-pane="all">
                 <div class="audit-checklist d-flex flex-column gap-2">
                     <?php foreach ($auditData['checks'] as $check) : ?>
                         <?php echo $renderCheckItem($check); ?>
