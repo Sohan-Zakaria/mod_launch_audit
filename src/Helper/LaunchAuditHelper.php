@@ -18,8 +18,6 @@ namespace YourVendor\Module\LaunchAudit\Administrator\Helper;
 
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Factory;
-use Joomla\CMS\Filesystem\File;
-use Joomla\CMS\Filesystem\Path;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Session\Session;
 use Joomla\Database\DatabaseAwareInterface;
@@ -100,11 +98,14 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         ];
 
         // 3. J6.2 Critical Extension Security Updates
-        $updateColumns = [];
+        $updateColumns         = [];
+        $updatesCheckAvailable = true;
+
         try {
             $updateColumns = $db->getTableColumns('#__updates') ?: [];
         } catch (\Throwable) {
-            $updateColumns = [];
+            $updateColumns         = [];
+            $updatesCheckAvailable = false;
         }
 
         $hasSecuritySeverity = \array_key_exists('security_severity', $updateColumns);
@@ -112,30 +113,36 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         $securityUpdates     = 0;
 
         try {
-            if ($hasSecuritySeverity) {
-                $query = $db->getQuery(true)
-                    ->select([
-                        'COUNT(' . $db->quoteName('update_id') . ') AS ' . $db->quoteName('total_count'),
-                        'SUM(CASE WHEN ' . $db->quoteName('security_severity') . ' > 0 THEN 1 ELSE 0 END) AS ' . $db->quoteName('sec_count'),
-                    ])
-                    ->from($db->quoteName('#__updates'));
-                $db->setQuery($query);
-                $row = $db->loadAssoc() ?: [];
-                $totalUpdates    = (int) ($row['total_count'] ?? 0);
-                $securityUpdates = (int) ($row['sec_count'] ?? 0);
-            } else {
-                $query = $db->getQuery(true)
-                    ->select('COUNT(' . $db->quoteName('update_id') . ')')
-                    ->from($db->quoteName('#__updates'));
-                $db->setQuery($query);
-                $totalUpdates = (int) $db->loadResult();
+            if ($updatesCheckAvailable) {
+                if ($hasSecuritySeverity) {
+                    $query = $db->getQuery(true)
+                        ->select([
+                            'COUNT(' . $db->quoteName('update_id') . ') AS ' . $db->quoteName('total_count'),
+                            'SUM(CASE WHEN ' . $db->quoteName('security_severity') . ' > 0 THEN 1 ELSE 0 END) AS ' . $db->quoteName('sec_count'),
+                        ])
+                        ->from($db->quoteName('#__updates'));
+                    $db->setQuery($query);
+                    $row = $db->loadAssoc() ?: [];
+                    $totalUpdates    = (int) ($row['total_count'] ?? 0);
+                    $securityUpdates = (int) ($row['sec_count'] ?? 0);
+                } else {
+                    $query = $db->getQuery(true)
+                        ->select('COUNT(' . $db->quoteName('update_id') . ')')
+                        ->from($db->quoteName('#__updates'));
+                    $db->setQuery($query);
+                    $totalUpdates = (int) $db->loadResult();
+                }
             }
         } catch (\Throwable) {
-            $totalUpdates    = 0;
-            $securityUpdates = 0;
+            $updatesCheckAvailable = false;
+            $totalUpdates          = 0;
+            $securityUpdates       = 0;
         }
 
-        if ($securityUpdates > 0) {
+        if (!$updatesCheckAvailable) {
+            $updatesStatus = 'warning';
+            $updatesDesc   = Text::_('MOD_LAUNCH_AUDIT_UPDATES_UNAVAILABLE');
+        } elseif ($securityUpdates > 0) {
             $updatesStatus = 'fail';
             $updatesDesc   = Text::sprintf('MOD_LAUNCH_AUDIT_UPDATES_CRITICAL_FOUND', $securityUpdates, $totalUpdates);
         } elseif ($totalUpdates > 0) {
@@ -159,7 +166,9 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         ];
 
         // 4. Automated Core Updates (TUF)
-        $tufEnabled = false;
+        $tufEnabled        = false;
+        $tufCheckAvailable = true;
+
         try {
             $query = $db->getQuery(true)
                 ->select($db->quoteName('params'))
@@ -172,15 +181,18 @@ class LaunchAuditHelper implements DatabaseAwareInterface
             $autoUpdate = (int) $updateParams->get('auto_update', $updateParams->get('automated_updates', 0));
             $tufEnabled = ($autoUpdate === 1);
         } catch (\Throwable) {
-            $tufEnabled = false;
+            $tufEnabled        = false;
+            $tufCheckAvailable = false;
         }
 
         $checks['tuf_updates'] = [
             'id'          => 'tuf_updates',
             'category'    => 'security',
             'title'       => Text::_('MOD_LAUNCH_AUDIT_CHECK_TUF_TITLE'),
-            'status'      => $tufEnabled ? 'pass' : 'warning',
-            'current'     => $tufEnabled ? Text::_('MOD_LAUNCH_AUDIT_STATUS_ENABLED') : Text::_('MOD_LAUNCH_AUDIT_STATUS_DISABLED'),
+            'status'      => (!$tufCheckAvailable || !$tufEnabled) ? 'warning' : 'pass',
+            'current'     => !$tufCheckAvailable
+                ? Text::_('MOD_LAUNCH_AUDIT_TUF_UNAVAILABLE')
+                : ($tufEnabled ? Text::_('MOD_LAUNCH_AUDIT_STATUS_ENABLED') : Text::_('MOD_LAUNCH_AUDIT_STATUS_DISABLED')),
             'recommended' => Text::_('MOD_LAUNCH_AUDIT_RECOMMENDED_TUF_ENABLED'),
             'actionUrl'   => 'index.php?option=com_config&view=component&component=com_joomlaupdate',
             'canQuickFix' => false,
@@ -188,8 +200,9 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         ];
 
         // 5. Super User MFA Coverage
-        $totalSuperUsers = 0;
-        $mfaCoveredUsers = 0;
+        $totalSuperUsers   = 0;
+        $mfaCoveredUsers   = 0;
+        $mfaCheckAvailable = true;
 
         try {
             $query = $db->getQuery(true)
@@ -213,11 +226,14 @@ class LaunchAuditHelper implements DatabaseAwareInterface
                 }
             }
         } catch (\Throwable) {
-            $totalSuperUsers = 0;
-            $mfaCoveredUsers = 0;
+            $totalSuperUsers   = 0;
+            $mfaCoveredUsers   = 0;
+            $mfaCheckAvailable = false;
         }
 
-        if ($totalSuperUsers === 0 || $mfaCoveredUsers === $totalSuperUsers) {
+        if (!$mfaCheckAvailable) {
+            $mfaStatus = 'warning';
+        } elseif ($totalSuperUsers === 0 || $mfaCoveredUsers === $totalSuperUsers) {
             $mfaStatus = 'pass';
         } elseif ($mfaCoveredUsers > 0) {
             $mfaStatus = 'warning';
@@ -230,7 +246,9 @@ class LaunchAuditHelper implements DatabaseAwareInterface
             'category'    => 'security',
             'title'       => Text::_('MOD_LAUNCH_AUDIT_CHECK_MFA_TITLE'),
             'status'      => $mfaStatus,
-            'current'     => Text::sprintf('MOD_LAUNCH_AUDIT_MFA_RATIO', $mfaCoveredUsers, $totalSuperUsers),
+            'current'     => !$mfaCheckAvailable
+                ? Text::_('MOD_LAUNCH_AUDIT_MFA_UNAVAILABLE')
+                : Text::sprintf('MOD_LAUNCH_AUDIT_MFA_RATIO', $mfaCoveredUsers, $totalSuperUsers),
             'recommended' => Text::_('MOD_LAUNCH_AUDIT_RECOMMENDED_MFA_ALL'),
             'actionUrl'   => 'index.php?option=com_users&view=users',
             'canQuickFix' => false,
@@ -238,7 +256,9 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         ];
 
         // 6. Backward Compatibility 6 Plugin (plg_behaviour_compat6)
-        $compatEnabled = false;
+        $compatEnabled        = false;
+        $compatCheckAvailable = true;
+
         try {
             $query = $db->getQuery(true)
                 ->select($db->quoteName('enabled'))
@@ -250,18 +270,21 @@ class LaunchAuditHelper implements DatabaseAwareInterface
             $val = $db->loadResult();
             $compatEnabled = ($val !== null && (int) $val === 1);
         } catch (\Throwable) {
-            $compatEnabled = false;
+            $compatEnabled        = false;
+            $compatCheckAvailable = false;
         }
 
         $checks['compat6_plugin'] = [
             'id'          => 'compat6_plugin',
             'category'    => 'system',
             'title'       => Text::_('MOD_LAUNCH_AUDIT_CHECK_COMPAT6_TITLE'),
-            'status'      => $compatEnabled ? 'warning' : 'pass',
-            'current'     => $compatEnabled ? Text::_('MOD_LAUNCH_AUDIT_STATUS_ENABLED') : Text::_('MOD_LAUNCH_AUDIT_STATUS_DISABLED'),
+            'status'      => (!$compatCheckAvailable || $compatEnabled) ? 'warning' : 'pass',
+            'current'     => !$compatCheckAvailable
+                ? Text::_('MOD_LAUNCH_AUDIT_COMPAT6_UNAVAILABLE')
+                : ($compatEnabled ? Text::_('MOD_LAUNCH_AUDIT_STATUS_ENABLED') : Text::_('MOD_LAUNCH_AUDIT_STATUS_DISABLED')),
             'recommended' => Text::_('MOD_LAUNCH_AUDIT_RECOMMENDED_COMPAT6_DISABLED'),
             'actionUrl'   => 'index.php?option=com_plugins&filter[folder]=behaviour',
-            'canQuickFix' => $compatEnabled,
+            'canQuickFix' => $compatCheckAvailable && $compatEnabled,
             'fixKey'      => 'disable_compat6',
         ];
 
@@ -438,13 +461,15 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         $app = Factory::getApplication();
 
         $token          = Session::getFormToken();
-        $hasHeaderToken = ($app->getInput()->server->getString('HTTP_X_CSRF_TOKEN', '') === $token);
+        $headerToken    = $app->getInput()->server->getString('HTTP_X_CSRF_TOKEN', '');
+        $hasHeaderToken = ($headerToken !== '' && hash_equals($token, $headerToken));
 
         if (!$hasHeaderToken && !$app->checkToken('post')) {
             throw new \RuntimeException(Text::_('JINVALID_TOKEN'), 403);
         }
 
-        if (!$app->getIdentity()->authorise('core.admin')) {
+        $identity = $app->getIdentity();
+        if ($identity === null || !$identity->authorise('core.admin')) {
             throw new \RuntimeException(Text::_('JERROR_ALERTNOAUTHOR'), 403);
         }
 
@@ -470,20 +495,16 @@ class LaunchAuditHelper implements DatabaseAwareInterface
         } else {
             $configFile = JPATH_CONFIGURATION . '/configuration.php';
 
-            if (!file_exists($configFile)) {
+            if (!is_file($configFile) || !is_readable($configFile)) {
                 throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_NOT_WRITABLE'), 500);
-            }
-
-            // Attempt to make file writable via Path and chmod
-            if (!is_writable($configFile)) {
-                if (class_exists(Path::class)) {
-                    @Path::setPermissions($configFile, '0644');
-                }
-                @chmod($configFile, 0644);
             }
 
             if (!class_exists('JConfig')) {
                 require_once $configFile;
+            }
+
+            if (!class_exists('JConfig')) {
+                throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_NOT_WRITABLE'), 500);
             }
 
             $config   = new \JConfig();
@@ -499,58 +520,11 @@ class LaunchAuditHelper implements DatabaseAwareInterface
 
             $phpOutput = $registry->toString('PHP', ['class' => 'JConfig', 'closingtag' => false]);
 
-            $written = false;
-
-            // Strategy 1: Direct write if writable
-            if (is_writable($configFile)) {
-                if (class_exists(File::class)) {
-                    $written = @File::write($configFile, $phpOutput);
-                }
-                if (!$written) {
-                    $written = (@file_put_contents($configFile, $phpOutput, LOCK_EX) !== false);
-                }
+            if (!\is_string($phpOutput) || !str_starts_with(\ltrim($phpOutput), '<?php')) {
+                throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_WRITE_FAILED'), 500);
             }
 
-            // Strategy 2: If direct write failed (e.g. read-only 0444 inode permissions on Unix),
-            // write to a temporary file in the configuration directory and atomically rename it.
-            // On Unix, rename() and unlink() only require directory write permissions, which works
-            // even when the target file has 0444 read-only permissions.
-            if (!$written) {
-                $tempFile = $configFile . '.tmp.' . bin2hex(random_bytes(6));
-                if (@file_put_contents($tempFile, $phpOutput, LOCK_EX) !== false) {
-                    @chmod($tempFile, 0644);
-                    if (@rename($tempFile, $configFile)) {
-                        $written = true;
-                    } else {
-                        @unlink($configFile);
-                        if (@rename($tempFile, $configFile)) {
-                            $written = true;
-                        } else {
-                            @unlink($tempFile);
-                        }
-                    }
-                }
-            }
-
-            // Strategy 3: Try forcing chmod 0666 and write
-            if (!$written) {
-                @chmod($configFile, 0666);
-                $written = (@file_put_contents($configFile, $phpOutput, LOCK_EX) !== false);
-            }
-
-            if (!$written) {
-                throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_NOT_WRITABLE'), 500);
-            }
-
-            // Restore standard Joomla read-only permissions (0444) for security
-            if (class_exists(Path::class)) {
-                @Path::setPermissions($configFile, '0444');
-            }
-            @chmod($configFile, 0444);
-
-            if (\function_exists('opcache_invalidate')) {
-                @opcache_invalidate($configFile, true);
-            }
+            self::writeConfigurationFile($configFile, $phpOutput);
         }
 
         return [
@@ -558,6 +532,77 @@ class LaunchAuditHelper implements DatabaseAwareInterface
             'fixKey'  => $fixKey,
             'message' => Text::_('MOD_LAUNCH_AUDIT_FIX_SUCCESS'),
         ];
+    }
+
+    /**
+     * Safely replaces configuration.php while preserving permissions and keeping the live file intact on failure.
+     *
+     * @param   string  $configFile  Absolute path to configuration.php.
+     * @param   string  $contents    Generated PHP configuration contents.
+     *
+     * @return  void
+     *
+     * @throws  \RuntimeException  If the configuration file cannot be written.
+     */
+    private static function writeConfigurationFile(string $configFile, string $contents): void
+    {
+        $perms = @fileperms($configFile);
+        $mode  = $perms !== false ? ($perms & 0777) : 0444;
+
+        $tempFile = $configFile . '.tmp.' . bin2hex(random_bytes(6));
+        $written  = @file_put_contents($tempFile, $contents, LOCK_EX);
+
+        if ($written === false || $written !== \strlen($contents)) {
+            @unlink($tempFile);
+
+            throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_WRITE_FAILED'), 500);
+        }
+
+        @chmod($tempFile, $mode);
+
+        // Atomic replace on the same filesystem; never unlink the live configuration file.
+        if (@rename($tempFile, $configFile)) {
+            self::invalidateConfigurationCache($configFile);
+
+            return;
+        }
+
+        @unlink($tempFile);
+
+        // Fallback for environments where rename over an existing file is unavailable.
+        if (!is_writable($configFile)) {
+            throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_NOT_WRITABLE'), 500);
+        }
+
+        $original = @file_get_contents($configFile);
+        $written  = @file_put_contents($configFile, $contents, LOCK_EX);
+
+        if ($written === false || $written !== \strlen($contents)) {
+            if ($original !== false) {
+                @file_put_contents($configFile, $original, LOCK_EX);
+            }
+
+            throw new \RuntimeException(Text::_('MOD_LAUNCH_AUDIT_ERROR_CONFIG_WRITE_FAILED'), 500);
+        }
+
+        @chmod($configFile, $mode);
+        self::invalidateConfigurationCache($configFile);
+    }
+
+    /**
+     * Clears PHP's stat and opcode caches for configuration.php.
+     *
+     * @param   string  $configFile  Absolute path to configuration.php.
+     *
+     * @return  void
+     */
+    private static function invalidateConfigurationCache(string $configFile): void
+    {
+        clearstatcache(true, $configFile);
+
+        if (\function_exists('opcache_invalidate')) {
+            @opcache_invalidate($configFile, true);
+        }
     }
 }
 
