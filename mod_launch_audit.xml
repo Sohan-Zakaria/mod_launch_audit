@@ -12,10 +12,9 @@
     <namespace path="src">YourVendor\Module\LaunchAudit</namespace>
 
     <files>
-        <filename module="mod_launch_audit">services/provider.php</filename>
+        <folder module="mod_launch_audit">services</folder>
         <filename>helper.php</filename>
         <filename>LICENSE.txt</filename>
-        <folder>services</folder>
         <folder>src</folder>
         <folder>tmpl</folder>
     </files>
